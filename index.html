@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#04122b">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="共用/manifest.json">
+<link rel="icon" href="共用/icon-192.png?v=1">
+<title>學習樂園</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    min-height: 100vh;
+    background: radial-gradient(ellipse at 50% 18%, #0f2d63 0%, #04122b 70%);
+    font-family: "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 40px 20px; color: #fff;
+  }
+  h1 { font-size: clamp(32px, 8vw, 56px); text-shadow: 0 0 30px #4ea0ff; margin-bottom: 30px; }
+  .cards { display: flex; flex-wrap: wrap; gap: 24px; justify-content: center; max-width: 900px; }
+  a.card {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    width: 220px; height: 220px; border-radius: 28px; text-decoration: none; color: #fff;
+    background: linear-gradient(160deg, #1b4a8c, #0d2a5e);
+    border: 3px solid rgba(255,255,255,.15);
+    box-shadow: 0 8px 24px rgba(0,0,0,.4);
+    transition: transform .15s;
+  }
+  a.card:active { transform: scale(.95); }
+  .card .icon { font-size: 84px; margin-bottom: 6px; }
+  .card .name { font-size: 24px; font-weight: bold; }
+  .card .date { font-size: 14px; color: #a8c4f0; margin-top: 8px; }
+  .empty { color: #8aa0d0; font-size: 18px; margin-top: 20px; }
+  .stars { position: fixed; inset: 0; pointer-events: none; z-index: -1; }
+</style>
+</head>
+<body>
+<h1>🌍 學習樂園</h1>
+<div class="cards" id="cards"></div>
+<canvas class="stars" id="stars"></canvas>
+<script>
+  /* ===== 學習活動清單 =====
+     規則跟「遊戲樂園」一致：一個活動一個資料夾。
+     新增活動 = 在這裡加一行；ver 是快取版本號，更新該活動就 +1。
+     release 比裝置「今天」晚的就先不顯示（網址仍可直接玩）。 */
+  const ITEMS = [
+    { folder: '學習1-3D互動地球', icon: '🌍', name: '3D 互動地球', ver: 1, release: '2026-06-10' },
+  ];
+
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const fmt = s => s.replaceAll('-', '/');
+  const box = document.getElementById('cards');
+
+  const live = ITEMS.filter(g => today >= new Date(g.release + 'T00:00:00'));
+  for (const g of live) {
+    const a = document.createElement('a');
+    a.className = 'card';
+    a.href = encodeURIComponent(g.folder) + '/?v=' + g.ver;
+    a.innerHTML = `<div class="icon">${g.icon}</div><div class="name">${g.name}</div>`
+                + `<div class="date">📅 ${fmt(g.release)} 上線</div>`;
+    box.appendChild(a);
+  }
+  if (!live.length) {
+    const p = document.createElement('div');
+    p.className = 'empty';
+    p.textContent = '新的學習活動即將登場，敬請期待 ✨';
+    box.appendChild(p);
+  }
+</script>
+<script>
+  // 閃爍星空背景（與遊戲樂園一致）
+  const c = document.getElementById('stars'), x = c.getContext('2d');
+  c.width = innerWidth; c.height = innerHeight;
+  const st = Array.from({length: 60}, () => ({ x: Math.random()*c.width, y: Math.random()*c.height, s: Math.random()*2+0.5, t: Math.random()*6 }));
+  (function loop(now) {
+    x.clearRect(0,0,c.width,c.height);
+    for (const s of st) {
+      x.globalAlpha = .3 + .7*Math.abs(Math.sin(now/800 + s.t));
+      x.fillStyle = '#fff';
+      x.beginPath(); x.arc(s.x, s.y, s.s, 0, 7); x.fill();
+    }
+    requestAnimationFrame(loop);
+  })(0);
+</script>
+</body>
+</html>

@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#04122b">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="../共用/manifest.json">
+<link rel="icon" href="../共用/icon-192.png?v=1">
+<title>🌍 3D 互動地球</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #04122b; touch-action: none; }
+  body { font-family: "Microsoft JhengHei", "Noto Sans TC", sans-serif; }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+  /* 大陸名稱標籤（投影到地球表面，跟著轉） */
+  #labels { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
+  .label {
+    position: absolute; transform: translate(-50%, -50%);
+    color: #fff; font-weight: bold; white-space: nowrap;
+    text-shadow: 0 0 6px #000, 0 2px 8px #000; pointer-events: none;
+    transition: opacity .2s;
+  }
+  .label .zh { font-size: clamp(15px, 3.4vmin, 30px); }
+  .label .en { font-size: clamp(10px, 2.2vmin, 18px); color: #ffe27a; }
+  .label .pin { font-size: clamp(14px, 3vmin, 26px); display: block; line-height: 1; margin-bottom: 2px; }
+
+  /* 鏡頭預覽小視窗（給爸爸確認追蹤狀況用） */
+  #pip {
+    position: fixed; left: 12px; bottom: 12px; width: 160px; height: 120px;
+    border: 3px solid rgba(255,255,255,.6); border-radius: 12px; overflow: hidden;
+    display: none; z-index: 20; background: #000;
+  }
+  #pip video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+  #pipDot {
+    position: absolute; top: 50%; width: 14px; height: 14px; border-radius: 50%;
+    background: #00ff88; box-shadow: 0 0 8px #00ff88; transform: translate(-50%,-50%);
+    transition: left .1s linear;
+  }
+  #pipHide {
+    position: absolute; top: 2px; right: 2px; width: 28px; height: 28px;
+    background: rgba(0,0,0,.5); color: #fff; border: none; border-radius: 8px; font-size: 14px;
+  }
+
+  /* 全螢幕覆蓋層共用 */
+  .overlay {
+    position: fixed; inset: 0; z-index: 30;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; color: #fff;
+  }
+  #startOverlay { background: radial-gradient(ellipse at 50% 35%, #14336e 0%, #04122b 75%); padding: 2vmin; overflow: hidden; }
+  #startOverlay h1 { font-size: clamp(22px, 9vmin, 64px); margin-bottom: 1vmin; text-shadow: 0 0 22px #4ea0ff; }
+  #startOverlay .earth-big { font-size: clamp(44px, 16vmin, 140px); line-height: 1.1; animation: spin3d 6s linear infinite; }
+  @keyframes spin3d { 0% { transform: rotateY(0) } 100% { transform: rotateY(360deg) } }
+  .btn {
+    margin: 1.2vmin; padding: 1.8vmin 5vmin; font-size: clamp(15px, 5vmin, 32px); font-weight: bold;
+    color: #fff; border: none; border-radius: 60px; cursor: pointer;
+    box-shadow: 0 0.6vmin 0 rgba(0,0,0,.35);
+  }
+  .btn:active { transform: translateY(0.4vmin); box-shadow: 0 0.2vmin 0 rgba(0,0,0,.35); }
+  #btnBody  { background: linear-gradient(180deg, #ff8a00, #ff4e00); }
+  #btnTouch { background: linear-gradient(180deg, #00b8ff, #0066ff); }
+  #startOverlay .hint { margin-top: 1.5vmin; font-size: clamp(10px, 3vmin, 18px); color: #cfe2ff; max-width: 88%; line-height: 1.5; text-shadow: 0 1px 4px rgba(0,20,60,.6); }
+
+  /* 直拿手機時的提醒（橫式設計） */
+  #rotateHint {
+    display: none; position: fixed; top: 0; left: 0; right: 0; z-index: 40;
+    background: rgba(0,0,0,.7); color: #ffdd44; text-align: center;
+    font-size: clamp(14px, 4vmin, 22px); font-weight: bold; padding: 2vmin;
+    pointer-events: none;
+  }
+  @media (orientation: portrait) { #rotateHint { display: block; } }
+
+  #loadingOverlay { background: rgba(8,24,58,.94); display: none; }
+  #loadingOverlay .spin { font-size: 70px; animation: rot 1.2s linear infinite; }
+  @keyframes rot { to { transform: rotate(360deg) } }
+  #loadingOverlay p { margin-top: 16px; font-size: 24px; }
+
+  /* 找不到玩家的提示 */
+  #findPlayer {
+    position: fixed; inset: auto 0 18% 0; z-index: 25; display: none;
+    text-align: center; pointer-events: none;
+  }
+  #findPlayer .bubble {
+    display: inline-block; background: rgba(255,255,255,.92); color: #333;
+    font-size: clamp(24px, 5vw, 40px); font-weight: bold;
+    padding: 18px 36px; border-radius: 24px;
+    animation: bounce 1s ease-in-out infinite;
+  }
+  @keyframes bounce { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-10px) } }
+
+  /* 太靠近電視的提醒（強制暫停 5 秒） */
+  #tooClose {
+    position: fixed; inset: 0; z-index: 26; display: none;
+    align-items: center; justify-content: center; pointer-events: none;
+    background: rgba(180, 40, 0, .3);
+  }
+  #tooClose .bubble {
+    background: rgba(255,255,255,.95); color: #d3322a; text-align: center;
+    font-size: clamp(26px, 8vmin, 60px); font-weight: bold;
+    padding: 4vmin 7vmin; border-radius: 4vmin; line-height: 1.5;
+    animation: bounce 1s ease-in-out infinite;
+  }
+  #tooClose .count { font-size: clamp(44px, 16vmin, 120px); color: #ff8800; line-height: 1.2; }
+
+  /* 念出大陸名稱時的大字橫幅 */
+  #banner {
+    position: fixed; left: 0; right: 0; top: 6%; z-index: 15;
+    text-align: center; pointer-events: none; opacity: 0; transition: opacity .25s, transform .25s;
+    transform: translateY(-10px);
+  }
+  #banner.show { opacity: 1; transform: translateY(0); }
+  #banner .en { font-size: clamp(30px, 9vmin, 80px); font-weight: bold; color: #ffe27a; text-shadow: 0 0 18px #ff9900, 0 3px 10px rgba(0,0,0,.6); }
+  #banner .zh { font-size: clamp(18px, 5vmin, 40px); font-weight: bold; color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,.7); margin-top: 4px; }
+
+  /* 底部玩法小提示 */
+  #howto {
+    position: fixed; left: 0; right: 0; bottom: 3%; z-index: 12;
+    text-align: center; pointer-events: none; color: #dceaff;
+    font-size: clamp(12px, 3vmin, 20px); font-weight: bold;
+    text-shadow: 0 2px 8px rgba(0,0,0,.7);
+  }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="labels"></div>
+
+<div id="rotateHint">📱 把手機轉橫的玩更好玩喔！</div>
+
+<div id="pip">
+  <video id="cam" playsinline muted autoplay></video>
+  <div id="pipDot"></div>
+  <button id="pipHide">✕</button>
+</div>
+
+<div id="findPlayer"><div class="bubble">🧍 站到鏡頭前面吧！</div></div>
+<div id="tooClose"><div class="bubble">🛑 太靠近電視囉！<br>往後退～往後退～ 👣<div id="pauseCount" class="count"></div></div></div>
+
+<div id="banner"><div class="en" id="bannerEn"></div><div class="zh" id="bannerZh"></div></div>
+<div id="howto"></div>
+
+<div class="overlay" id="loadingOverlay">
+  <div class="spin">🌍</div>
+  <p id="loadingText">正在準備地球…</p>
+</div>
+
+<div class="overlay" id="startOverlay">
+  <div class="earth-big">🌍</div>
+  <h1>3D 互動地球</h1>
+  <button class="btn" id="btnBody">🏃 用身體玩（站在電視前）</button>
+  <button class="btn" id="btnTouch">👆 用手指玩</button>
+  <div class="hint">轉動地球去探索七大洲和海洋！<br>身體左右移動可以轉地球、雙手舉高地球轉得飛快 🌎<br>把一塊大陸轉到中間，它會用英文念出名字。<br>影像只在裝置上運算，不會上傳。</div>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* ================== 基本狀態 ================== */
+const state = {
+  phase: 'menu',     // menu | play
+  mode: null,        // body | touch
+  paused: false,     // 太靠近電視時暫停
+};
+
+/* ================== 音效（Web Audio 合成，不需音檔） ================== */
+let AC = null;
+function audioInit() { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); }
+function tone(freq, dur, type = 'sine', vol = 0.25, when = 0) {
+  if (!AC) return;
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, AC.currentTime + when);
+  g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + when + dur);
+  o.connect(g); g.connect(AC.destination);
+  o.start(AC.currentTime + when); o.stop(AC.currentTime + when + dur + 0.05);
+}
+function sfxDing()  { [660, 880, 1175].forEach((f, i) => tone(f, 0.22, 'triangle', 0.22, i * 0.07)); }
+function sfxWhee()  { // 雙手舉高轉飛快～上滑音
+  if (!AC) return;
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(300, AC.currentTime);
+  o.frequency.exponentialRampToValueAtTime(1000, AC.currentTime + 0.4);
+  g.gain.setValueAtTime(0.16, AC.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + 0.45);
+  o.connect(g); g.connect(AC.destination); o.start(); o.stop(AC.currentTime + 0.5);
+}
+function sfxAlarm() { [0, 0.4, 0.8].forEach(d => { tone(880, 0.2, 'square', 0.28, d); tone(587, 0.2, 'square', 0.28, d + 0.2); }); }
+
+function say(text, rate = 0.85) {
+  try {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'en-US'; u.rate = rate; u.pitch = 1.15;
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  } catch (e) {}
+}
+const lastSay = {};
+function sayT(key, text, gap = 2500) {
+  const n = performance.now();
+  if (lastSay[key] && n - lastSay[key] < gap) return;
+  lastSay[key] = n;
+  say(text);
+}
+
+/* ================== 七大洲 + 海洋（緯經度） ================== */
+// lat 緯度（北正南負）、lon 經度（東正西負）
+const PLACES = [
+  { en: 'Asia',          zh: '亞洲',   pin: '🐼', lat: 45,  lon: 90 },
+  { en: 'Africa',        zh: '非洲',   pin: '🦁', lat: 2,   lon: 20 },
+  { en: 'Europe',        zh: '歐洲',   pin: '🏰', lat: 50,  lon: 12 },
+  { en: 'North America', zh: '北美洲', pin: '🦅', lat: 45,  lon: -100 },
+  { en: 'South America', zh: '南美洲', pin: '🦜', lat: -15, lon: -60 },
+  { en: 'Australia',     zh: '澳洲',   pin: '🦘', lat: -25, lon: 134 },
+  { en: 'Antarctica',    zh: '南極洲', pin: '🐧', lat: -80, lon: 0 },
+  { en: 'Pacific Ocean', zh: '太平洋', pin: '🌊', lat: 0,   lon: -150 },
+  { en: 'Atlantic Ocean',zh: '大西洋', pin: '🐳', lat: 0,   lon: -30 },
+];
+
+// 緯經度 → 球面座標（半徑 R）。lon 0 對著 +Z（朝鏡頭起始面）
+const EARTH_R = 1;
+function latLonToVec3(lat, lon, r = EARTH_R) {
+  const phi = (90 - lat) * Math.PI / 180;     // 從北極往下
+  const theta = (lon + 180) * Math.PI / 180;  // 經度
+  return new THREE.Vector3(
+    -r * Math.sin(phi) * Math.cos(theta),
+     r * Math.cos(phi),
+     r * Math.sin(phi) * Math.sin(theta)
+  );
+}
+
+/* ================== Three.js 場景 ================== */
+const canvas = document.getElementById('scene');
+let renderer, scene, camera, earthGroup, earthMesh, glowMesh;
+const markers = [];      // { place, mesh(命中用), worldPos, el(HTML 標籤) }
+const labelsBox = document.getElementById('labels');
+
+let spinVel = 0;         // 地球自轉角速度（慣性）
+let targetTilt = 0.35, tilt = 0.35; // 上下傾角（看南北極）
+let boostUntil = 0;      // 雙手舉高 → 轉飛快
+
+function initThree() {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  scene = new THREE.Scene();
+
+  camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+  camera.position.set(0, 0, 3.2);
+
+  // 燈光：一顆暖色「太陽」+ 微弱環境光
+  scene.add(new THREE.AmbientLight(0x6688aa, 0.55));
+  const sun = new THREE.DirectionalLight(0xfff2dd, 1.5);
+  sun.position.set(3, 1.5, 2);
+  scene.add(sun);
+
+  earthGroup = new THREE.Group();
+  scene.add(earthGroup);
+
+  const loader = new THREE.TextureLoader();
+  loader.setCrossOrigin('anonymous');
+  const IMG = 'https://cdn.jsdelivr.net/npm/three-globe/example/img/';
+
+  // 地球本體（先給藍色底，貼圖載入後自動換上 NASA 影像；載失敗也還是顆藍地球）
+  const earthMat = new THREE.MeshPhongMaterial({ color: 0x2b6fb0, shininess: 8 });
+  loader.load(IMG + 'earth-blue-marble.jpg', t => { earthMat.map = t; earthMat.color.set(0xffffff); earthMat.needsUpdate = true; });
+  loader.load(IMG + 'earth-water.png', t => { earthMat.specularMap = t; earthMat.specular = new THREE.Color(0x335577); earthMat.needsUpdate = true; });
+  earthMesh = new THREE.Mesh(new THREE.SphereGeometry(EARTH_R, 64, 64), earthMat);
+  earthGroup.add(earthMesh);
+
+  // 大氣輝光（背面、加色混合的稍大球）
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0x4ea0ff, transparent: true, opacity: 0.18, side: THREE.BackSide, blending: THREE.AdditiveBlending });
+  glowMesh = new THREE.Mesh(new THREE.SphereGeometry(EARTH_R * 1.14, 48, 48), glowMat);
+  scene.add(glowMesh);
+
+  // 星空背景（大球包住整個場景）
+  const starMat = new THREE.MeshBasicMaterial({ side: THREE.BackSide, color: 0x223 });
+  loader.load(IMG + 'night-sky.png', t => { starMat.map = t; starMat.color.set(0xffffff); starMat.needsUpdate = true; }, undefined, () => {});
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(40, 32, 32), starMat));
+
+  // 大陸標籤：每個地點放一顆透明命中球（給點選用）+ 一個亮點，HTML 標籤另外投影
+  for (const place of PLACES) {
+    const pos = latLonToVec3(place.lat, place.lon, EARTH_R * 1.02);
+    const hit = new THREE.Mesh(
+      new THREE.SphereGeometry(0.18, 12, 12),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    hit.position.copy(pos);
+    earthGroup.add(hit);
+
+    // 表面小亮點
+    const dot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.022, 10, 10),
+      new THREE.MeshBasicMaterial({ color: 0xffe27a })
+    );
+    dot.position.copy(pos);
+    earthGroup.add(dot);
+
+    const el = document.createElement('div');
+    el.className = 'label';
+    el.innerHTML = `<span class="pin">${place.pin}</span><span class="zh">${place.zh}</span><br><span class="en">${place.en}</span>`;
+    labelsBox.appendChild(el);
+
+    markers.push({ place, hit, dot, el, _pos: pos });
+  }
+
+  resize();
+}
+
+function resize() {
+  const W = window.innerWidth, H = window.innerHeight;
+  if (!renderer) return;
+  renderer.setSize(W, H, false);
+  camera.aspect = W / H;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+
+/* ================== 念出大陸名稱 ================== */
+const banner = document.getElementById('banner');
+let bannerHideAt = 0;
+function announce(place) {
+  document.getElementById('bannerEn').textContent = place.en;
+  document.getElementById('bannerZh').textContent = place.zh;
+  banner.classList.add('show');
+  bannerHideAt = performance.now() + 2200;
+  sfxDing();
+  sayT('place', place.en, 1200);
+}
+
+// 哪個標籤最靠近畫面正中央且在正面 → 當作「被看著」的地點
+function frontCenterMarker() {
+  const cx = window.innerWidth / 2, cy = window.innerHeight / 2;
+  let best = null, bestD = 1e9;
+  for (const m of markers) {
+    if (!m._visible) continue;
+    const d = Math.hypot(m._sx - cx, m._sy - cy);
+    if (d < bestD) { bestD = d; best = m; }
+  }
+  // 只在夠靠近中央時算數（畫面短邊的 18% 內）
+  const limit = Math.min(window.innerWidth, window.innerHeight) * 0.18;
+  return bestD < limit ? best : null;
+}
+
+/* ================== 體感追蹤（MediaPipe Pose） ================== */
+const video = document.getElementById('cam');
+const pip = document.getElementById('pip');
+const pipDot = document.getElementById('pipDot');
+let poseLandmarker = null;
+let lastVideoTime = -1;
+let lastSeen = 0;
+let personX = 0.5;
+let armsUp = false;       // 雙手舉高（過頭）= 轉飛快
+let shoulderW = 0;
+let tooCloseSince = 0, pauseUntil = 0, wasPaused = false;
+
+async function setupBodyTracking() {
+  const loadingText = document.getElementById('loadingText');
+  loadingText.textContent = '正在啟動鏡頭…';
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+    audio: false,
+  });
+  video.srcObject = stream;
+  await new Promise(r => video.onloadedmetadata = r);
+  await video.play();
+
+  loadingText.textContent = '正在載入 AI 模型…（第一次會久一點）';
+  const { PoseLandmarker, FilesetResolver } = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14');
+  const vision = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
+    baseOptions: {
+      modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+      delegate: 'GPU',
+    },
+    runningMode: 'VIDEO',
+    numPoses: 1,
+  });
+  pip.style.display = 'block';
+}
+
+function trackFrame() {
+  if (!poseLandmarker || video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+  let result;
+  try { result = poseLandmarker.detectForVideo(video, performance.now()); } catch (e) { return; }
+  const lm = result.landmarks && result.landmarks[0];
+  if (lm) {
+    lastSeen = performance.now();
+    const cx = (lm[11].x + lm[12].x) / 2;
+    personX = 1 - cx; // 前鏡頭鏡像
+    shoulderW = Math.abs(lm[11].x - lm[12].x);
+    // 雙手舉高（兩手腕都明顯高過肩膀）→ 轉飛快。大動作、好判定、不易誤觸。
+    const shoulderY = (lm[11].y + lm[12].y) / 2;
+    armsUp = lm[15].y < shoulderY - shoulderW * 0.5 && lm[16].y < shoulderY - shoulderW * 0.5;
+    pipDot.style.left = (personX * 100) + '%';
+    pipDot.style.background = armsUp ? '#ffdd00' : '#00ff88';
+  }
+}
+
+/* ================== 觸控模式：拖曳轉地球、點標籤念名字 ================== */
+let dragging = false, lastPX = 0, lastPY = 0, movedDist = 0, downX = 0, downY = 0;
+canvas.addEventListener('pointerdown', e => {
+  if (state.mode !== 'touch' || state.phase !== 'play') return;
+  dragging = true; lastPX = e.clientX; lastPY = e.clientY;
+  downX = e.clientX; downY = e.clientY; movedDist = 0;
+});
+canvas.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  const dx = e.clientX - lastPX, dy = e.clientY - lastPY;
+  lastPX = e.clientX; lastPY = e.clientY;
+  movedDist += Math.hypot(dx, dy);
+  spinVel = dx * 0.005;
+  earthGroup.rotation.y += dx * 0.005;
+  targetTilt = Math.max(-0.9, Math.min(1.1, targetTilt + dy * 0.004));
+});
+window.addEventListener('pointerup', e => {
+  if (state.mode !== 'touch') { dragging = false; return; }
+  // 幾乎沒拖動 = 點選 → 命中哪個大陸就念出來
+  if (dragging && movedDist < 10 && state.phase === 'play') pickAt(downX, downY);
+  dragging = false;
+});
+
+const raycaster = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+function pickAt(px, py) {
+  ndc.x = (px / window.innerWidth) * 2 - 1;
+  ndc.y = -(py / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(ndc, camera);
+  const hits = raycaster.intersectObjects(markers.map(m => m.hit));
+  if (hits.length) {
+    const m = markers.find(mk => mk.hit === hits[0].object);
+    if (m && m._visible) { announce(m.place); pulse(m); return; }
+  }
+  // 沒點到標籤 → 撥一下地球（給點回饋）
+  spinVel += 0.06;
+}
+function pulse(m) {
+  m.el.style.transform = 'translate(-50%, -50%) scale(1.35)';
+  setTimeout(() => { m.el.style.transform = 'translate(-50%, -50%) scale(1)'; }, 220);
+}
+
+/* ================== 開始流程 ================== */
+const startOverlay = document.getElementById('startOverlay');
+const loadingOverlay = document.getElementById('loadingOverlay');
+
+function goFullscreen() {
+  if (document.fullscreenElement) return;
+  if (matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches) return;
+  const el = document.documentElement;
+  const fn = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (fn) { try { const p = fn.call(el, { navigationUI: 'hide' }); if (p && p.catch) p.catch(() => {}); } catch (e) {} }
+}
+window.addEventListener('pointerdown', () => { if (state.phase !== 'menu') goFullscreen(); });
+
+async function begin(mode) {
+  goFullscreen();
+  audioInit();
+  state.mode = mode;
+  startOverlay.style.display = 'none';
+  initThree();
+
+  try { await navigator.wakeLock.request('screen'); } catch (e) {}
+
+  if (mode === 'body') {
+    loadingOverlay.style.display = 'flex';
+    try {
+      await setupBodyTracking();
+    } catch (e) {
+      loadingOverlay.style.display = 'none';
+      alert('鏡頭啟動失敗，改用手指模式吧！\n(' + e.message + ')');
+      state.mode = 'touch';
+    }
+    loadingOverlay.style.display = 'none';
+  }
+
+  document.getElementById('howto').textContent = state.mode === 'body'
+    ? '🧍 左右移動轉地球 ・ 🙌 雙手舉高轉飛快 ・ 把大陸轉到中間就念名字'
+    : '👆 拖曳轉地球 ・ 上下拖看南北極 ・ 點一塊大陸念名字';
+
+  state.phase = 'play';
+  say('Hello! This is our Earth! Spin it!', 0.9);
+}
+document.getElementById('btnBody').addEventListener('click', () => begin('body'));
+document.getElementById('btnTouch').addEventListener('click', () => begin('touch'));
+document.getElementById('pipHide').addEventListener('click', () => pip.style.display = 'none');
+
+/* ================== 每幅更新 ================== */
+let centerHoldMarker = null, centerHoldSince = 0;
+
+function update(dt) {
+  // ---- 體感控制 ----
+  if (state.mode === 'body') {
+    trackFrame();
+    const nowMs = performance.now();
+    const tracking = !!poseLandmarker;
+    const lost = tracking && nowMs - lastSeen > 2500;
+    document.getElementById('findPlayer').style.display = (lost && state.phase === 'play') ? 'block' : 'none';
+
+    // 護眼：太靠近電視 → 強制暫停 5 秒（肩寬比例 + 遲滯 + 0.4 秒確認）
+    if (shoulderW > 0.26 && nowMs - lastSeen < 500) {
+      if (!tooCloseSince) tooCloseSince = nowMs;
+    } else if (shoulderW < 0.21 || lost) {
+      tooCloseSince = 0;
+    }
+    const tooCloseNow = !!tooCloseSince && nowMs - tooCloseSince > 400;
+    if (state.phase === 'play') {
+      if (tooCloseNow && nowMs >= pauseUntil) {
+        pauseUntil = nowMs + 5000;
+        sfxAlarm();
+        say('Too close! Step back, please!');
+      }
+      state.paused = nowMs < pauseUntil;
+    } else {
+      state.paused = false;
+    }
+    document.getElementById('tooClose').style.display = state.paused ? 'flex' : 'none';
+    if (state.paused) {
+      const remain = Math.ceil((pauseUntil - nowMs) / 1000);
+      document.getElementById('pauseCount').textContent = remain > 0 ? remain : '';
+    }
+    if (wasPaused && !state.paused) say("OK! Let's explore!");
+    wasPaused = state.paused;
+
+    if (!state.paused && !lost) {
+      // 身體左右位置 → 目標自轉速度（往左站地球往左轉）
+      const drive = (personX - 0.5) * 2;          // -1 ~ 1
+      spinVel += (drive * 0.05 - spinVel) * Math.min(1, dt * 4);
+      if (armsUp) boostUntil = nowMs + 250;       // 舉著手就一直加速
+    }
+  }
+
+  if (state.paused) { renderLabels(); renderer.render(scene, camera); return; }
+
+  // 雙手舉高 → 轉飛快 + 音效
+  const boosting = performance.now() < boostUntil;
+  if (boosting) { spinVel += 0.02; sayBoostSfx(); }
+  spinVel = Math.max(-0.5, Math.min(0.5, spinVel));
+
+  // 自轉 + 慣性衰減；沒人動的時候維持一點點漂亮的自轉
+  earthGroup.rotation.y += spinVel;
+  if (state.mode === 'touch' && !dragging) spinVel *= 0.96;
+  if (Math.abs(spinVel) < 0.0015) spinVel += 0.0015; // 永遠緩緩轉，像真的地球
+
+  // 傾角平滑
+  tilt += (targetTilt - tilt) * Math.min(1, dt * 5);
+  earthGroup.rotation.x = tilt - 0.35; // 0.35 是基準視角
+  glowMesh.position.copy(earthGroup.position);
+
+  renderLabels();
+
+  // 體感模式：把大陸轉到畫面中央停留 0.7 秒 → 自動念名字（維持時間確認，防誤觸）
+  if (state.mode === 'body') {
+    const m = frontCenterMarker();
+    if (m && m === centerHoldMarker) {
+      if (performance.now() - centerHoldSince > 700) {
+        announce(m.place); pulse(m);
+        centerHoldMarker = null; // 念過就清掉，等離開再回來才會再念
+      }
+    } else {
+      centerHoldMarker = m; centerHoldSince = performance.now();
+    }
+  }
+
+  if (performance.now() > bannerHideAt) banner.classList.remove('show');
+  renderer.render(scene, camera);
+}
+
+let lastBoostSfx = 0;
+function sayBoostSfx() {
+  const n = performance.now();
+  if (n - lastBoostSfx > 600) { lastBoostSfx = n; sfxWhee(); }
+}
+
+// 把每個大陸標籤投影到螢幕；只在地球正面（沒被擋住）時顯示
+const _wp = new THREE.Vector3();
+const _cam = new THREE.Vector3();
+function renderLabels() {
+  const W = window.innerWidth, H = window.innerHeight;
+  camera.getWorldPosition(_cam);
+  for (const m of markers) {
+    m.hit.getWorldPosition(_wp);
+    // 正面判定：表面法線朝向鏡頭
+    const normal = _wp.clone().sub(earthGroup.position).normalize();
+    const toCam = _cam.clone().sub(_wp).normalize();
+    const front = normal.dot(toCam) > 0.12;
+    // 投影到螢幕
+    const p = _wp.clone().project(camera);
+    const sx = (p.x * 0.5 + 0.5) * W;
+    const sy = (-p.y * 0.5 + 0.5) * H;
+    m._sx = sx; m._sy = sy; m._visible = front && p.z < 1;
+    if (m._visible) {
+      m.el.style.opacity = '1';
+      m.el.style.left = sx + 'px';
+      m.el.style.top = sy + 'px';
+    } else {
+      m.el.style.opacity = '0';
+    }
+  }
+}
+
+/* ================== 主迴圈 ================== */
+let lastT = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000);
+  lastT = now;
+  if (state.phase !== 'menu' && renderer) update(dt);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
